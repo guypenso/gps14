@@ -95,6 +95,7 @@ def snapshot(store,boundary,now=None,offset=0,limit=25):
          'tax_policy_reconciliation':{k:v for k,v in tax_policy.items() if k!='source_ids'},
          'tax_policy_delivery':{'synced_at':tax_policy_delivery.get('synced_at'),'receipt_counts':tax_policy_delivery.get('receipt_counts'),'counts':tax_policy_delivery.get('counts'),'pending_batches':sum(not b.get('synced_at') for b in tax_policy_delivery.get('batches',[]))},
          'resource_envelope':__import__('rentalsourcing.runtime_readiness',fromlist=['resource_envelope']).resource_envelope(store),
+         'discovery_history':__import__('rentalsourcing.discovery_history',fromlist=['history']).history(store,now),
          'service_quality':__import__('rentalsourcing.service_quality',fromlist=['snapshot']).snapshot(store,now),
          'non_tax_pass':coverage['counts'].get('non_tax_pass',0),
          'non_tax_rejected':coverage['counts'].get('non_tax_rejected',0),
