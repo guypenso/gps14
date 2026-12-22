@@ -313,6 +313,7 @@ def run(store, boundary, settings, day, slot, *, clock, opener=None):
             _record_page(state,page,fingerprints,stats.get('total'))
             after_page={r[0]:(r[1],r[2]) for r in store.execute('SELECT id,revision,state FROM properties').fetchall()}
             page_ids={identity for identity,_ in fingerprints}
+            page.update(existing_identities=len(page_ids & before_page.keys()),new_identities=len(page_ids-before_page.keys()))
             perf=state.setdefault('performance',{'requests':0,'records':0,'new_identities':0,'new_reviewable':0,'known_identities':0,'price_updates':0})
             perf['requests']+=client.count-request_before;perf['records']+=received
             perf['new_identities']+=len(page_ids-before_page.keys());perf['known_identities']+=len(page_ids&before_page.keys())

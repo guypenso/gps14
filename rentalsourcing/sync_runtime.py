@@ -136,7 +136,23 @@ def request_json(store,name,identity,config,body,*,timeout=20,max_bytes=1024*102
   if ledger.get('digest')!=digest:raise SyncFailure('frozen_operation_changed',409,False,endpoint,identity)
   return ledger['receipt']
  same=ledger.get('configuration')==fingerprint
- if same and ledger.get('state')=='dead_letter':raise SyncFailure(**{k:v for k,v in ledger['error'].items() if k in ('category','retryable','endpoint','operation')},status=ledger['error'].get('http_status'))
+ if same and ledger.get('state')=='dead_letter':
+  # Two read/telemetry probes reuse an ID for their entire lifetime. A single
+  # D1 error used to permanently prevent even a brand-new health check.
+  err=ledger['error']
+  health_paths={'health_delivery':'/api/rentalsourcing/review-operations',
+                'health_roundtrip':'/api/rentalsourcing/review-operational-check'}
+  probes=ledger.get('health_rechecks',0)
+  if not (poll and health_paths.get(name)==endpoint and err.get('category')=='destination_database'
+          and probes<3 and ledger.get('last_attempt_at','')<=(stamp-dt.timedelta(minutes=15*4**probes)).isoformat()):
+   raise SyncFailure(**{k:v for k,v in err.items() if k in ('category','retryable','endpoint','operation')},status=err.get('http_status'))
+  # Atomically claim only the stale health probe. Do not replay data writes.
+  stale=store.execute('SELECT payload FROM settings WHERE name=?',(ledger_key,)).fetchone()
+  ledger_next=dict(ledger,health_rechecks=probes+1,last_attempt_at=stamp.isoformat())
+  if not stale or json.loads(stale[0])!=ledger or not store.execute(
+    'UPDATE settings SET payload=? WHERE name=? AND payload=?',(json.dumps(ledger_next),ledger_key,stale[0])).rowcount:
+   raise SyncFailure('recovery_scheduled',None,True,endpoint,identity)
+  ledger=ledger_next
  # A process can stop after saving an in-flight attempt but before assigning
  # a retry time. Resume that idempotent operation instead of comparing None.
  if same and ledger.get('state')=='pending' and (ledger.get('next_attempt_at') or '')>stamp.isoformat():raise SyncFailure('recovery_scheduled',None,True,endpoint,identity)
@@ -161,7 +177,7 @@ def request_json(store,name,identity,config,body,*,timeout=20,max_bytes=1024*102
    if name in {'offmarket_refresh','listing_pre_report'}:
     from .window_contract import free_source_status
     source=receipt['source_processing']=free_source_status(result)
-   ledger.update(state='success',last_success_at=stamp.isoformat(),error=None,next_attempt_at=None,consecutive_failures=0,receipt=receipt);store.save_setting(ledger_key,ledger)
+   ledger.update(state='success',last_success_at=stamp.isoformat(),error=None,next_attempt_at=None,consecutive_failures=0,health_rechecks=0,receipt=receipt);store.save_setting(ledger_key,ledger)
    counts=result.get('counts',{});count=counts.get('received',counts.get('processed',result.get('processed',len(result.get('decisions',[])))))
    store.save_setting('sync_circuit:'+name,{'blocked':False,'configuration':fingerprint})
    if source and not source['completed']:
